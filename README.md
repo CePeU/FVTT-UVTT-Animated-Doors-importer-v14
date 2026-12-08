@@ -2,7 +2,10 @@
 
 Allows importing Universal VTT map files into FoundryVTT.
 
-![GitHub Downloads (specific asset, latest release)](https://img.shields.io/github/downloads/CePeU/FVTT-UVTT-Animated-Doors-importer-v14/latest/dd-import-ad-v14.zip)
+![Total Module Downloads (All Versions)](https://img.shields.io/github/downloads/CePeU/FVTT-UVTT-Animated-Doors-importer-v14/dd-import-ad-v14.zip?label=Total%20Module%20Downloads&color=blue&displayAssetName=false)
+
+![Latest Module Downloads](https://img.shields.io/github/downloads/CePeU/FVTT-UVTT-Animated-Doors-importer-v14/latest/dd-import-ad-v14.zip?displayAssetName=false&label=Latest%20Module%20Version%20Downloads&color=green)
+
 
 ## About this Version
 
