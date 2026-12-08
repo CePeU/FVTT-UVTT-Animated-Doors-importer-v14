@@ -20,7 +20,8 @@ That module is flagged as no AI content. While I did purposfully not use AI for 
 Dungeondraft does the heavy lifting of creating the data necessary and this fork is adjusted to allow for the import of that data.
 
 From version 1.1.0 on the Dungeondraft animated doors mod should also integrate an export of levels seamlessly into this version of the Universal Battlemap Importer.
-Be aware that to keep compatibility with the former working of the Universal Battlemap Importer you need to export each level from Dungeondraft as a seperate UVTT file.
+From this Foundry module version 1.2.0 level import and multi level import from several files or just one UVTT file holding several levels should be possible if  you
+use the Dungeondraft Animated Doors mod and the exporter implemented there.
 
 Choose this setting:
 ![alt text](SettingsImage.png)
