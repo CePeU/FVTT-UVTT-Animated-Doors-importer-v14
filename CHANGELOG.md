@@ -1,3 +1,14 @@
+## [1.2.0] / 2026-12-08
+### Added
+- Added multi level import for Dungeondraft UVTT multi level files
+### Fixed
+- Webp calculation canvas size limit even if no Webp import ist selected
+- PPI calculation if Cusom PPI is selected and Webp export is selected
+### Changed
+### Removed
+### Deprecated
+### Security
+
 ## [1.1.0] / 2026-10-24
 ### Added
 - Added level import functionality

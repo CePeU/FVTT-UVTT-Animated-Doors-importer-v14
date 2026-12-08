@@ -153,7 +153,7 @@ export async function uploadAnimatedDoorAssets(file, destinationInfo = {}) {
                         content.name = assetList[j].naming?.ahort_filename || fallbackName
                     }
 
-                    //We also should check if assets are allready uploaded to foundry at THIS step and skip the upload if that ist the case
+                    //We also should check if assets are allready uploaded to foundry at THIS step and skip the upload if that is the case
                     await uploadSourceImage(content, importData, extension)
                     //}
                 }
@@ -353,3 +353,44 @@ function getAnimatedDoorsList(file) {
     console.log("Umgewandeltes object 2:", animatedDoors)
     return animatedDoors;
 };
+
+/**
+ * Splits a multi level UVTT document into seperate levels entries as expected by _handleImport.
+ */
+
+export function splitUvttLevels(content) {
+    //split the JSON tree object into everything that belongs to "Levels" and the rest
+    const { Levels: levels, ...firstLevel } = content;
+    //separates all Levels in the level object into an array of objects according the keys.
+    //also only keys which have start with a number (but not with a 0) are accepted then all is sorted
+    //the array is a 2D array ["1"{level object}]
+    const nestedLevels = Object.entries(levels ?? {})
+        .filter(([key]) => /^[1-9]\d*$/.test(key))
+        .sort(([left], [right]) => Number(left) - Number(right));
+
+    // if it is not a multi LEVEL file (thus beeing a multi FILE = true) or the returned nested Levels number is 0 then return the
+    // level because it probably will be a single level only
+    if (levels?.multi_file === true || nestedLevels.length === 0) {
+        return [content];
+    }
+
+    //During import the object was expanded to have an additional name property in the function _getFileContents
+    //take this property or the multi levels map name of the new UVTT format or name it generic as map
+    //firstLevel.name is if all went well the name of the file imported
+    const baseName = firstLevel.name || levels.map_name || "map";
+    //set the new basename for the firstLevel which is the root level map
+    firstLevel.name = baseName;
+    // Also set the firstLevel name in the same manner
+    firstLevel.levelName = firstLevel.levelName || firstLevel.level_name || baseName;
+
+    //add the first (root) level to the files array
+    const files = [firstLevel];
+    // loop trough the 2D array and assign the first value (the level number) to index and the second (the levels object) to level 
+    for (const [index, level] of nestedLevels) {
+        //create a name from basename and add the level as another differentiation
+        const name = `${baseName}_level_${Number(index) + 1}`;
+        // store the object and add the properties name and levelName to it 
+        files.push({ ...level, name: name, levelName: level.level_name || name });
+    }
+    return files;
+}

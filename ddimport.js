@@ -1,5 +1,5 @@
 //V14 version
-import { GetAnimatedDoors, uploadAnimatedDoorAssets, registerAnimatedDoorSettings } from "./animated_doors.js";
+import { GetAnimatedDoors, uploadAnimatedDoorAssets, registerAnimatedDoorSettings, splitUvttLevels } from "./animated_doors.js";
 // Persist reusable image identities; individual wall thickness stays on the wall.
 Hooks.once("init", registerAnimatedDoorSettings);
 
@@ -30,6 +30,7 @@ Hooks.on("init", () => {
       wallsAroundFiles: true,
       useCustomPixelsPerGrid: false,
       defaultCustomPixelsPerGrid: 100,
+      multiLevelUVTT: false,
     }
   })
 
@@ -108,7 +109,7 @@ class DDImporter extends foundry.applications.api.HandlebarsApplicationMixin(fou
     tag: "form",
     classes: ["standard-form"],
     window: {
-      title: "Universal Battlemap Importer",
+      title: "AD Universal Battlemap Importer",
       resizable: true
     },
     position: {
@@ -177,11 +178,16 @@ class DDImporter extends foundry.applications.api.HandlebarsApplicationMixin(fou
     context.useCustomPixelsPerGrid = settings.useCustomPixelsPerGrid;
     context.defaultCustomPixelsPerGrid = settings.defaultCustomPixelsPerGrid || 100;
 
+    //psu: Submit stores the retrieved form data in settings and then transfers them her into the context object
+    context.multiLevelUVTT = settings.multiLevelUVTT || false
+    console.log("UVTT: Output context ", context.multiLevelUVTT)
+
     context.buttons = [{ type: "submit", label: "Submit", icon: "fa-solid fa-download" }]
     return context
   }
 
 
+  //Form data retrieval
   static async _onSubmit(event, form, formData) {
     let submitData = formData.object;
 
@@ -216,18 +222,21 @@ class DDImporter extends foundry.applications.api.HandlebarsApplicationMixin(fou
       webpConversion: submitData.toWebp,
       webpQuality: submitData.webpQuality,
       wallsAroundFiles: submitData.wallsAroundFiles,
+      multiLevelUVTT: submitData.multiLevelUVTT,
     });
 
     const progress = new DDImportProgress();
     await progress.render({ force: true });
     progress.update("Starting import", 0, 100, "");
 
+    //This kicks off the import. It is either a legacy import for "g","y" or "x" or automatically because of the else a _handleImport which is a level type import
+    //it also holds the submitData from the form so also submitData.mutliLevelUVTT
     try {
       if (["g", "y", "x"].includes(effectiveMode)) {
         await this._legacyImport(submitData, fileContents, progress);
       }
       else {
-        await this._handleImport(submitData, fileContents, progress);
+        await this._handleImport(submitData, fileContents, progress); //l = level mode if none of the other modes was selected
       }
       progress.update("Done", 100, 100, "");
       setTimeout(() => progress.close(), 800);
@@ -242,11 +251,37 @@ class DDImporter extends foundry.applications.api.HandlebarsApplicationMixin(fou
   }
 
   async _handleImport(importData, files, progress) {
-    this._checkFileContents(files)
+    //importData holds the submitData from the form so it also holds importData.mutliLevelUVTT = true or false, files holds all files or just one
+    //const isMultiLevelFile = this._checkFileContents(files) //this is the check that it is a mulit level UVTT 
+    // ==> not necessary with the new splitting of the levels into files regardless if it is a multi level file or not
+    //files = files.flatMap(splitUvttLevels);
+    //Levels.multi_file = true/false
+    // Maybe deconstruct/reconstruct a multi file solution! create files from the stored levels!
+    files = files.flatMap(filesContent => splitUvttLevels(filesContent));
 
+    //check for duplicate names
+    const usedNames = new Set();
+
+    for (const file of files) {
+      let name = file.name;
+      let number = 2;
+
+      //check if the name has been stored in the set allready (the set can only hold unuique names/keys)
+      while (usedNames.has(name)) {
+        //if true then the name is in the set so create a new name with an increasing number
+        name = `${file.name}_${number}`;
+        number++;
+      }
+
+      //store the new (or old name back)
+      file.name = name;
+      //add the name to the set
+      usedNames.add(name);
+    }
     //CePeU Animated Doors
     // Animated Doors correction: textures and per-instance orientation must be
     // ready BEFORE _addLevelData creates WallDocuments, not after Scene.create.
+    //First step import door assets to be ready once levels are prepared
     const doorPath = game.settings.get("dd-import-ad-v14", "animatedDoorPath")
     await uploadAnimatedDoorAssets(files, {
       path: doorPath || "assets", source: importData.source || "data",
@@ -259,12 +294,28 @@ class DDImporter extends foundry.applications.api.HandlebarsApplicationMixin(fou
       ? importData.customPixelsPerGrid
       : (files[0]?.resolution?.pixels_per_grid || 100);
     let effectivePpg = requestedPpg;
-    for (const f of files) {
-      const r = DDImporter._computeEffectivePPG(f.resolution.map_size.x, f.resolution.map_size.y, requestedPpg);
-      if (r.ppg < effectivePpg) effectivePpg = r.ppg;
-    }
-    if (effectivePpg < requestedPpg) {
-      ui.notifications.warn(`Image downscaled (browser canvas limit): PPI ${requestedPpg} -> ${effectivePpg}`);
+    if (importData.toWebp) { // FIX by Cepeu: Canvas size resolution is only necessary if a webp transform takes place else we want and will have a full resolution import
+      let safePpg = requestedPpg;
+      for (const f of files) {
+        const result = DDImporter._computeEffectivePPG(f.resolution.map_size.x, f.resolution.map_size.y, requestedPpg);
+        if (result.ppg < safePpg) safePpg = result.ppg;
+      }
+
+
+
+      if (safePpg < requestedPpg) {
+        if (importData.useCustomPixelsPerGrid) {
+          ui.notifications.warn(
+            `Custom PPI ${requestedPpg} exceeds the importer canvas limit. ` +
+            `The calculated PPI is ${safePpg}. WebP conversion may fail.`
+          );
+        } else {
+          effectivePpg = safePpg;
+          ui.notifications.warn(
+            `Image downscaled (browser canvas limit): PPI ${requestedPpg} -> ${effectivePpg}`
+          );
+        }
+      }
     }
 
     let sceneData = this._initializeSceneData(importData, this._getLargestDimensions(files, effectivePpg), effectivePpg);
@@ -328,13 +379,19 @@ class DDImporter extends foundry.applications.api.HandlebarsApplicationMixin(fou
 
   _initializeSceneData(importData, dimensions, defaultPpg) {
 
+    let gridSize = defaultPpg //Cepeu: Fix for bug below also see _handleImport fix for webp conversion even if full size import was demanded
+    //Original code but with bug if webp conversion took place and importData.useCustomPixelsPerGrid is true
+    /*
     let gridSize;
     if (importData.useCustomPixelsPerGrid) {
       gridSize = importData.customPixelsPerGrid
+      if (defaultPpg < gridSize) {
+        ui.notifications.warn(`Image was downscaled (browser canvas limit) for webp compression but now custom PPI override is selected: Custom PPI ${importData.customPixelsPerGrid} -> Webp PPI ${defaultPpg}`);
+      }
     } else {
       gridSize = defaultPpg;
     }
-
+*/
     return {
       name: importData.sceneName || importData.levelName0 || "New Scene",
       padding: importData.padding,
@@ -370,7 +427,7 @@ class DDImporter extends foundry.applications.api.HandlebarsApplicationMixin(fou
     let level = {
       _id: id,
       name: content.levelName || content.name,
-      elevation: { bottom: content.bottom || 0, top: content.top || 20 }, //CePeU:Animated Doors mod added elevation information
+      elevation: { bottom: content.bottom || 0, top: content.top ?? 20 }, //CePeU:Animated Doors mod added elevation information
       background: {
         src: this._createImagePath(content, importData)
       }
@@ -396,9 +453,9 @@ class DDImporter extends foundry.applications.api.HandlebarsApplicationMixin(fou
 
       try {
         let content = JSON.parse(await file.text());
-        content.name = file.name.split(".")[0];
-        //CePeU:Animated Doors mod inserted UVTT level name 
-        content.levelName = name.value || content.level_name || content.name;
+        content.name = file.name.split(".")[0]; //this adds another name property to the uvtt json for the image BUT it can lead to the same name! For example the same file from two different directory locations
+        //CePeU:Animated Doors mod inserted UVTT level_name - If the user enters a level name that one will be taken else the level_name in the UVTT file
+        content.levelName = name.value || content.level_name || content.name; //this adds a level name to the parsed json
         files.push(content);
       }
       catch (e) {
@@ -428,7 +485,7 @@ class DDImporter extends foundry.applications.api.HandlebarsApplicationMixin(fou
   }
 
   _checkFileContents(files) {
-
+    //PSU: Check the multi level file if it truly is a multi level file. The information coming from the UVTT property
   }
 
   _createImagePath(file, importData) {
@@ -706,14 +763,28 @@ class DDImporter extends foundry.applications.api.HandlebarsApplicationMixin(fou
     this.checkFidelity()
     this.checkSource()
     this.checkWebp()
+    this.checkMultiLevelImport()
 
     this.element.querySelector("[name='path']").addEventListener("keyup", ev => this.checkPath())
     this.element.querySelector(".fidelity-input").addEventListener("change", ev => this.checkFidelity())
     this.element.querySelector(".source-selector").addEventListener("change", ev => this.checkSource())
     this.element.querySelector(".convert-to-webp").addEventListener("change", ev => this.checkWebp())
     this.element.querySelector("[name='mode']").addEventListener("change", ev => this._checkMultiMode())
+    this.element.querySelector(".multiLevelImport").addEventListener("change", ev => this.checkMultiLevelImport())
+
+
 
     this.fileCounter = 1;
+  }
+
+  checkMultiLevelImport() {
+    console.log("Multi Level Import was clicked")
+    if (this.element.querySelector("[name='multiLevelUVTT']").checked) {
+      this.element.querySelector(".add-file").style.display = "none"
+    }
+    else {
+      this.element.querySelector(".add-file").style.display = ""
+    }
   }
 
   _checkMultiMode() {
@@ -824,6 +895,7 @@ class DDImporter extends foundry.applications.api.HandlebarsApplicationMixin(fou
 
   //CEPEU: Upload path
   //should be usable for door assets
+  //Maybe upload and deposit multi level file pictures here! Output content and importData here to check
   static async _uploadFromSourceImage(content, importData) {
     const buffer = DDImporter.DecodeImage(content);
     const extension = DDImporter.getImageType(atob(content.image.substr(0, 8)));
